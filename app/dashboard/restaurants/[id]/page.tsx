@@ -405,6 +405,12 @@ export default function RestaurantDetailPage() {
               Archive orders
             </Link>
           ) : null; })()}
+          {(() => { const session = getStoredAuthSession(); return session && isSuperadminSession(session) && restaurant.hotel_enabled ? (
+            <Link href={`/dashboard/restaurants/${restaurant.id}/bookings`} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-500">
+              <span aria-hidden="true" className="material-icons-round text-[18px]">hotel</span>
+              Archive bookings
+            </Link>
+          ) : null; })()}
           {canManageRestaurants(getStoredAuthSession()) && (
             <Link
               href={`/dashboard/restaurants/${restaurant.id}/menu`}

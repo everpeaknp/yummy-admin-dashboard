@@ -452,6 +452,29 @@ export function archivePlatformOrders(restaurantId: number, range: OrderArchiveR
   return backendRequest<BaseResponse<{ archived_count: number }>>(`/admin/platform/restaurants/${restaurantId}/orders/archive`, { ...options, method: "POST", body: range });
 }
 
+export type BookingArchivePreviewItem = {
+  id: number;
+  confirmation_code: string;
+  primary_guest_name: string;
+  arrival_date: string;
+  departure_date: string;
+  status: string;
+};
+export type BookingArchivePreview = {
+  eligible_count: number;
+  page: number;
+  page_size: number;
+  bookings: BookingArchivePreviewItem[];
+};
+
+export function previewPlatformBookingArchive(restaurantId: number, range: OrderArchiveRange & { page?: number }, options: BackendClientOptions = {}) {
+  return backendRequest<BaseResponse<BookingArchivePreview>>(`/admin/platform/restaurants/${restaurantId}/bookings/archive-preview`, { ...options, method: "POST", body: range });
+}
+
+export function archivePlatformBookings(restaurantId: number, range: OrderArchiveRange & { expected_count: number; reason: string; select_all: boolean; booking_ids?: number[]; exclude_ids?: number[] }, options: BackendClientOptions = {}) {
+  return backendRequest<BaseResponse<{ archived_count: number }>>(`/admin/platform/restaurants/${restaurantId}/bookings/archive`, { ...options, method: "POST", body: range });
+}
+
 export type DashboardPromoBanner = {
   id: number;
   image_url: string;

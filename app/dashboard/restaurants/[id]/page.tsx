@@ -13,7 +13,7 @@ import {
   type BackendRestaurant,
   type RestaurantUpdatePayload,
 } from "@/lib/backend-api";
-import { canManageRestaurants, getStoredAuthSession } from "@/lib/auth";
+import { canManageRestaurants, getStoredAuthSession, isSuperadminSession } from "@/lib/auth";
 
 type RestaurantFormState = {
   name: string;
@@ -399,6 +399,21 @@ export default function RestaurantDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {(() => { const session = getStoredAuthSession(); return session && isSuperadminSession(session) ? (
+            <Link href={`/dashboard/restaurants/${restaurant.id}/orders`} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-500">
+              <span aria-hidden="true" className="material-icons-round text-[18px]">inventory_2</span>
+              Archive orders
+            </Link>
+          ) : null; })()}
+          {canManageRestaurants(getStoredAuthSession()) && (
+            <Link
+              href={`/dashboard/restaurants/${restaurant.id}/menu`}
+              className="inline-flex items-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-semibold text-orange-700 transition-colors hover:bg-orange-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-500"
+            >
+              <span aria-hidden="true" className="material-icons-round text-[18px]">restaurant_menu</span>
+              Manage menu
+            </Link>
+          )}
           {canManageRestaurants(getStoredAuthSession()) && (
             <Link
               href={`/dashboard/restaurants/${restaurant.id}/menu-import`}

@@ -112,17 +112,22 @@ export default function RestaurantsPage() {
       try {
         const token = window.localStorage.getItem("accessToken") || undefined;
         const canManageQr = canManageBillingOverrides(getStoredAuthSession());
-        const [response, subscriptionResponse] = await Promise.all([
-          getPlatformRestaurantOptions({ token }),
-          canManageQr ? getBillingSubscriptions({}, { token }).catch(() => null) : Promise.resolve(null),
-        ]);
+        if (canManageQr) {
+          void getBillingSubscriptions({ includeUsage: false, includeEntitlements: false, currentOnly: true }, { token })
+            .then((subscriptionResponse) => {
+              if (!isMounted) return;
+              const data = subscriptionResponse.data;
+              setSubscriptions(Array.isArray(data) ? data : data.items || []);
+            })
+            .catch(() => {
+              if (isMounted) setActionError("QR ordering controls are unavailable. Reload the page to try again.");
+            });
+        }
+        const response = await getPlatformRestaurantOptions({ token });
         if (!isMounted) {
           return;
         }
         setRestaurantsList(response.data || []);
-        const subscriptionData = subscriptionResponse?.data;
-        setSubscriptions(subscriptionData ? (Array.isArray(subscriptionData) ? subscriptionData : subscriptionData.items || []) : []);
-        if (canManageQr && !subscriptionResponse) setActionError("QR ordering controls are unavailable. Reload the page to try again.");
         setError(null);
       } catch (loadError) {
         if (!isMounted) {
@@ -174,7 +179,7 @@ export default function RestaurantsPage() {
       }
       const [restaurantsResponse, subscriptionsResponse] = await Promise.all([
         getPlatformRestaurantOptions({ token }),
-        getBillingSubscriptions({}, { token }),
+        getBillingSubscriptions({ includeUsage: false, includeEntitlements: false, currentOnly: true }, { token }),
       ]);
       setRestaurantsList(restaurantsResponse.data || []);
       const subscriptionData = subscriptionsResponse.data;
@@ -184,7 +189,7 @@ export default function RestaurantsPage() {
       const token = window.localStorage.getItem("accessToken") || undefined;
       const [restaurantsResult, subscriptionsResult] = await Promise.allSettled([
         getPlatformRestaurantOptions({ token }),
-        getBillingSubscriptions({}, { token }),
+        getBillingSubscriptions({ includeUsage: false, includeEntitlements: false, currentOnly: true }, { token }),
       ]);
       if (restaurantsResult.status === "fulfilled") setRestaurantsList(restaurantsResult.value.data || []);
       if (subscriptionsResult.status === "fulfilled") {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   CircleX,
@@ -156,64 +156,112 @@ export default function SubscriptionDesk({ initialView = "restaurants" }: { init
   const [featurePlanId, setFeaturePlanId] = useState<number | null>(null);
   const [featureDraft, setFeatureDraft] = useState<Record<string, BillingEntitlementValue>>({});
   const [loading, setLoading] = useState(true);
+  const [subscriptionsLoading, setSubscriptionsLoading] = useState(true);
+  const [subscriptionsAvailable, setSubscriptionsAvailable] = useState(false);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const loadId = useRef(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async (targetView: DeskView) => {
+    const requestId = ++loadId.current;
+    const isCurrent = () => requestId === loadId.current;
     setLoading(true);
     setError(null);
     if (targetView === "promos") {
-      try {
-        const response = await withDeadline(getBillingPromoCodes({ token: token() }), "Promo codes");
-        setPromos(response.data || []);
-      } catch (loadError) {
-        setError(messageFrom(loadError, "Could not load promo codes."));
-      } finally {
-        setLoading(false);
-      }
+      const results = await Promise.allSettled([
+        withDeadline(getBillingPromoCodes({ token: token() }), "Promo codes"),
+        withDeadline(getPublicBillingCatalog({ token: token() }), "Plan catalog"),
+      ]);
+      if (!isCurrent()) return;
+      if (results[0].status === "fulfilled") setPromos(results[0].value.data || []);
+      if (results[1].status === "fulfilled") setPlans(results[1].value.data?.plans || []);
+      setError(results.filter((result): result is PromiseRejectedResult => result.status === "rejected")
+        .map((result) => messageFrom(result.reason, "Could not load promo codes.")).join(" ") || null);
+      setLoading(false);
       return;
     }
     if (targetView === "history") {
       try {
         const response = await withDeadline(
-          getBillingSubscriptions({}, { token: token() }),
+          getBillingSubscriptions({ includeUsage: false, includeEntitlements: false, limit: 50, offset: (historyPage - 1) * 50 }, { token: token() }),
           "Subscription history",
         );
-        setSubscriptions(unwrapSubscriptions(response.data));
+        if (isCurrent()) {
+          setSubscriptions(unwrapSubscriptions(response.data));
+          setHistoryTotal(Array.isArray(response.data) ? response.data.length : response.data.total);
+        }
       } catch (loadError) {
-        setError(messageFrom(loadError, "Could not load subscription history."));
+        if (isCurrent()) setError(messageFrom(loadError, "Could not load subscription history."));
       } finally {
-        setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
       return;
     }
-    const results = await Promise.allSettled([
-      withDeadline(getPlatformRestaurantOptions({ token: token() }), "Restaurants"),
-      withDeadline(getBillingSubscriptions({}, { token: token() }), "Subscription history"),
-      withDeadline(getPublicBillingCatalog({ token: token() }), "Plan catalog"),
-      withDeadline(getBillingEntitlementDefinitions({ token: token() }), "Plan features"),
-      withDeadline(getBillingUpgradeRequests(undefined, { token: token() }), "Upgrade requests"),
-    ]);
-    const [restaurantsResult, subscriptionsResult, catalogResult, definitionsResult, requestsResult] = results;
-    try {
-      const nextRestaurants = restaurantsResult.status === "fulfilled" ? restaurantsResult.value.data || [] : [];
-      const nextPlans = catalogResult.status === "fulfilled" ? catalogResult.value.data?.plans || [] : [];
-      setRestaurants(nextRestaurants);
-      if (subscriptionsResult.status === "fulfilled") setSubscriptions(unwrapSubscriptions(subscriptionsResult.value.data));
-      setPlans(nextPlans);
-      if (definitionsResult.status === "fulfilled") setDefinitions(definitionsResult.value.data || []);
-      if (requestsResult.status === "fulfilled") setRequests(requestsResult.value.data || []);
-      setSelectedRestaurantId((current) => current ?? nextRestaurants[0]?.id ?? null);
-      setFeaturePlanId((current) => current ?? nextPlans.find((plan) => plan.status === "active")?.id ?? null);
-      const failures = results
-        .filter((result): result is PromiseRejectedResult => result.status === "rejected")
-        .map((result) => messageFrom(result.reason, "A subscription request failed."));
-      if (failures.length) setError(failures.join(" "));
-    } finally {
+    if (targetView === "plans") {
+      const results = await Promise.allSettled([
+        withDeadline(getPublicBillingCatalog({ token: token() }), "Plan catalog"),
+        withDeadline(getBillingEntitlementDefinitions({ token: token() }), "Plan features"),
+      ]);
+      if (!isCurrent()) return;
+      if (results[0].status === "fulfilled") {
+        const nextPlans = results[0].value.data?.plans || [];
+        setPlans(nextPlans);
+        setFeaturePlanId((current) => current ?? nextPlans.find((plan) => plan.status === "active")?.id ?? null);
+      }
+      if (results[1].status === "fulfilled") setDefinitions(results[1].value.data || []);
+      setError(results.filter((result): result is PromiseRejectedResult => result.status === "rejected")
+        .map((result) => messageFrom(result.reason, "Could not load plan features.")).join(" ") || null);
       setLoading(false);
+      return;
     }
-  }, []);
+    if (targetView === "requests") {
+      const results = await Promise.allSettled([
+        withDeadline(getBillingUpgradeRequests(undefined, { token: token() }), "Upgrade requests"),
+        withDeadline(getPlatformRestaurantOptions({ token: token() }), "Restaurants"),
+      ]);
+      if (!isCurrent()) return;
+      if (results[0].status === "fulfilled") setRequests(results[0].value.data || []);
+      if (results[1].status === "fulfilled") setRestaurants(results[1].value.data || []);
+      setError(results.filter((result): result is PromiseRejectedResult => result.status === "rejected")
+        .map((result) => messageFrom(result.reason, "Could not load requests.")).join(" ") || null);
+      setLoading(false);
+      return;
+    }
+    setSubscriptionsLoading(true);
+    setSubscriptionsAvailable(false);
+    const catalogRequest = withDeadline(getPublicBillingCatalog({ token: token() }), "Plan catalog");
+    const subscriptionsRequest = withDeadline(getBillingSubscriptions({ includeUsage: false, includeEntitlements: false, currentOnly: true }, { token: token() }), "Subscriptions");
+    const requestsRequest = withDeadline(getBillingUpgradeRequests(undefined, { token: token() }), "Upgrade requests");
+    try {
+      const response = await withDeadline(getPlatformRestaurantOptions({ token: token() }), "Restaurants");
+      if (!isCurrent()) return;
+      setRestaurants(response.data || []);
+      setSelectedRestaurantId((current) => current ?? response.data?.[0]?.id ?? null);
+      setLoading(false);
+    } catch (loadError) {
+      if (isCurrent()) { setError(messageFrom(loadError, "Could not load restaurants.")); setLoading(false); }
+    }
+    await Promise.allSettled([
+      catalogRequest.then((response) => {
+        if (!isCurrent()) return;
+        const nextPlans = response.data?.plans || [];
+        setPlans(nextPlans);
+        setFeaturePlanId((current) => current ?? nextPlans.find((plan) => plan.status === "active")?.id ?? null);
+      }),
+      subscriptionsRequest.then((response) => {
+        if (isCurrent()) { setSubscriptions(unwrapSubscriptions(response.data)); setSubscriptionsAvailable(true); setSubscriptionsLoading(false); }
+      }),
+      requestsRequest.then((response) => {
+        if (isCurrent()) setRequests(response.data || []);
+      }),
+    ].map((request, index) => request.catch((loadError) => {
+      if (isCurrent() && index === 1) setSubscriptionsLoading(false);
+      if (isCurrent()) setError((current) => [current, messageFrom(loadError, "Could not load subscription data.")].filter(Boolean).join(" "));
+    })));
+  }, [historyPage]);
 
   useEffect(() => {
     if (canView) void load(view);
@@ -411,13 +459,14 @@ export default function SubscriptionDesk({ initialView = "restaurants" }: { init
         {error ? <Notice tone="error">{error}</Notice> : null}
         {notice ? <Notice tone="success">{notice}</Notice> : null}
         {loading ? <div className="flex min-h-[45vh] items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-orange-500" /></div> : null}
+        {!loading && view === "restaurants" && subscriptionsLoading ? <p role="status" className="mt-4 text-sm text-slate-600">Loading plan assignments…</p> : null}
 
         {!loading && view === "restaurants" ? <section className="mt-6 grid gap-6 lg:grid-cols-[minmax(18rem,0.8fr)_minmax(0,1.6fr)]"><div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><label className="relative block"><Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" /><input value={restaurantQuery} onChange={(event) => setRestaurantQuery(event.target.value)} placeholder="Find a restaurant" className="h-10 w-full rounded-xl border border-slate-200 pl-9 pr-3 text-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100" /></label><div className="mt-3 grid grid-cols-2 gap-2"><select value={planFilter} onChange={(event) => setPlanFilter(event.target.value)} className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium"><option value="all">All plans</option><option value="unassigned">No plan</option>{activePlans.map((plan) => <option key={plan.id} value={plan.code}>{plan.name}</option>)}</select><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium"><option value="all">All statuses</option><option value="active">Active</option><option value="expired">Expired</option><option value="canceled">Canceled</option><option value="unassigned">No plan</option></select></div><div className="mt-3 max-h-[60vh] divide-y overflow-y-auto">{filteredRestaurants.map((restaurant) => <button key={restaurant.id} type="button" onClick={() => setSelectedRestaurantId(restaurant.id)} className={`w-full px-2 py-3 text-left ${restaurant.id === selectedRestaurantId ? "rounded-lg bg-orange-50" : "hover:bg-slate-50"}`}><p className="text-sm font-semibold">{restaurant.name}</p><p className="mt-0.5 truncate text-xs text-slate-500">{restaurantAssignmentSummary(restaurant.id)}</p></button>)}</div></div>
-          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white shadow-sm">{selectedRestaurant ? <><div className="border-b border-slate-200 px-5 py-5 sm:px-6"><div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-sm text-slate-500">Selected restaurant</p><h2 className="mt-1 text-2xl font-semibold tracking-tight">{selectedRestaurant.name}</h2><p className="mt-1 text-sm text-slate-500">Current plan: <span className="font-medium text-slate-800">{selectedSubscription?.plan_name || "No assigned plan"}</span></p>{selectedSubscription?.current_period_end ? <p className="mt-1 text-sm font-medium text-slate-700">{remainingLabel(selectedSubscription)} <span className="font-normal text-slate-500">· ends {new Date(selectedSubscription.current_period_end).toLocaleDateString()}</span></p> : null}</div><span className="inline-flex w-fit rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">{selectedSubscription?.effective_status || "Ready"}</span></div></div>
+          <div className="min-w-0 rounded-2xl border border-slate-200 bg-white shadow-sm">{selectedRestaurant && subscriptionsAvailable ? <><div className="border-b border-slate-200 px-5 py-5 sm:px-6"><div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-sm text-slate-500">Selected restaurant</p><h2 className="mt-1 text-2xl font-semibold tracking-tight">{selectedRestaurant.name}</h2><p className="mt-1 text-sm text-slate-500">Current plan: <span className="font-medium text-slate-800">{selectedSubscription?.plan_name || "No assigned plan"}</span></p>{selectedSubscription?.current_period_end ? <p className="mt-1 text-sm font-medium text-slate-700">{remainingLabel(selectedSubscription)} <span className="font-normal text-slate-500">· ends {new Date(selectedSubscription.current_period_end).toLocaleDateString()}</span></p> : null}</div><span className="inline-flex w-fit rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">{selectedSubscription?.effective_status || "Ready"}</span></div></div>
             <div className="p-5 sm:p-6"><h3 className="text-base font-semibold">Change plan</h3><p className="mt-1 text-sm text-slate-500">Choose the plan and its term. Access ends automatically when the term ends; no invoice is created.</p><div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">{activePlans.map((plan) => { const version = currentVersion(plan); const selected = plan.id === selectedPlan?.id; return <button key={plan.id} type="button" onClick={() => setSelectedPlanId(plan.id)} className={`rounded-xl border p-4 text-left transition-colors ${selected ? "border-orange-500 bg-orange-50 ring-1 ring-orange-500" : "border-slate-200 hover:border-slate-300"}`}><div className="flex items-center justify-between gap-2"><p className="font-semibold">{plan.name}</p>{selected ? <Check className="h-4 w-4 text-orange-600" /> : null}</div><p className="mt-1 text-xs leading-5 text-slate-500">{plan.description || "Custom plan features"}</p><p className="mt-3 text-xs font-medium text-slate-600">Version {version?.version_number}</p></button>})}</div><div className="mt-5 max-w-xs"><label className="text-sm font-semibold text-slate-700">Assignment term<select value={assignmentDuration} onChange={(event) => setAssignmentDuration(Number(event.target.value))} className="mt-2 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium">{assignmentTerms.map((months) => <option key={months} value={months}>{months} month{months === 1 ? "" : "s"}</option>)}</select></label><p className="mt-2 text-xs text-slate-500">The plan will expire after this term unless it is renewed or changed.</p></div><button type="button" disabled={!canManagePlans || !selectedPlan || busy === "apply-plan"} onClick={() => void applyPlan()} className="mt-5 inline-flex h-11 items-center justify-center rounded-xl bg-orange-500 px-5 text-sm font-semibold text-white shadow-sm hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50">{busy === "apply-plan" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}Apply {selectedPlan?.name || "plan"}</button></div>
             {selectedSubscription ? <section className="border-t border-slate-200 px-5 py-5 sm:px-6"><div className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-end sm:justify-between"><div><h3 className="text-base font-semibold">Adjust remaining days</h3><p className="mt-1 max-w-lg text-sm text-slate-500">Use a positive number to extend access or a negative number to shorten it. The plan and its features stay the same.</p></div><div className="flex w-full gap-2 sm:w-auto"><label className="min-w-0 flex-1 sm:w-36"><span className="sr-only">Days to add or remove</span><input type="number" min={-3650} max={3650} value={adjustmentDays || ""} onChange={(event) => setAdjustmentDays(event.target.value === "" ? 0 : Number(event.target.value))} placeholder="e.g. +7" className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100" /></label><button type="button" disabled={!canManagePlans || adjustmentDays === 0 || busy === "adjust-days"} onClick={() => void adjustRemainingDays()} className="h-11 shrink-0 rounded-xl border border-orange-200 bg-white px-4 text-sm font-semibold text-orange-700 hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-50">{busy === "adjust-days" ? "Saving..." : adjustmentDays > 0 ? `Add ${adjustmentDays}d` : adjustmentDays < 0 ? `Remove ${Math.abs(adjustmentDays)}d` : "Adjust days"}</button></div></div></section> : null}
             <FeatureOverrides definitions={booleanDefinitions} subscription={selectedSubscription} canManage={canManageOverrides} busy={busy} onToggle={toggleOverride} onClear={clearOverride} />
-          </> : <Empty text="Choose a restaurant to manage its subscription." />}</div></section> : null}
+          </> : <Empty text={subscriptionsLoading ? "Loading plan details…" : !subscriptionsAvailable ? "Plan assignments are unavailable. Refresh to try again." : "Choose a restaurant to manage its subscription."} />}</div></section> : null}
 
         {!loading && view === "requests" ? <section className="mt-6 rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="border-b border-slate-200 px-5 py-5 sm:px-6"><h2 className="text-xl font-semibold">Restaurant requests</h2><p className="mt-1 text-sm text-slate-500">Approve assigns the requested plan immediately. No invoice or separate fulfilment step is required here.</p></div><div className="divide-y">{pendingRequests.length ? pendingRequests.map((request) => <article key={request.id} className="flex flex-col gap-4 px-5 py-5 sm:px-6 lg:flex-row lg:items-center lg:justify-between"><div><p className="font-semibold">{requestRestaurantName(request.restaurant_id)} requested {label(request.requested_plan_code)}</p><p className="mt-1 text-sm text-slate-500">{request.message || "No message provided"}</p><p className="mt-2 text-xs text-slate-400">Restaurant #{request.restaurant_id} · Requested {new Date(request.created_at).toLocaleDateString()}</p></div><div className="flex gap-2"><button type="button" disabled={!canManagePlans || busy === `request-${request.id}`} onClick={() => void resolveRequest(request, "reject")} className="inline-flex h-10 items-center rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"><CircleX className="mr-2 h-4 w-4" />Reject</button><button type="button" disabled={!canManagePlans || busy === `request-${request.id}`} onClick={() => void resolveRequest(request, "approve")} className="inline-flex h-10 items-center rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white hover:bg-orange-600 disabled:opacity-50">{busy === `request-${request.id}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}Approve & assign</button></div></article>) : <Empty text="No subscription requests need a decision." />}</div></section> : null}
 
@@ -425,6 +474,13 @@ export default function SubscriptionDesk({ initialView = "restaurants" }: { init
 
         {!loading && view === "plans" ? <section className="mt-6 grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]"><div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm"><p className="px-2 pb-2 pt-1 text-sm font-semibold">Plans</p>{activePlans.map((plan) => <button key={plan.id} type="button" onClick={() => setFeaturePlanId(plan.id)} className={`w-full rounded-xl px-3 py-3 text-left ${featurePlanId === plan.id ? "bg-orange-50 text-orange-900" : "hover:bg-slate-50"}`}><p className="text-sm font-semibold">{plan.name}</p><p className="mt-1 text-xs text-slate-500">{plan.description || "Plan feature set"}</p></button>)}</div><div className="rounded-2xl border border-slate-200 bg-white shadow-sm">{selectedFeaturePlan && selectedFeatureVersion ? <><div className="border-b border-slate-200 px-5 py-5 sm:px-6"><h2 className="text-xl font-semibold">{selectedFeaturePlan.name} features</h2><p className="mt-1 text-sm text-slate-500">Turn features on or off for this plan. Saving creates and publishes a new version automatically, so existing subscriptions keep their recorded history.</p></div><div className="grid divide-y sm:grid-cols-2 sm:divide-x sm:divide-y-0">{definitions.filter((definition) => definition.is_client_visible !== false).map((definition) => <PlanFeatureField key={definition.key} definition={definition} value={featureDraft[definition.key]} onChange={(value) => setFeatureDraft((current) => ({ ...current, [definition.key]: value }))} />)}</div><div className="border-t border-slate-200 px-5 py-4 sm:px-6"><button type="button" disabled={!canEditCatalog || busy === "save-plan-features"} onClick={() => void savePlanFeatures()} className="inline-flex h-11 items-center rounded-xl bg-slate-900 px-5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50">{busy === "save-plan-features" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}Save plan features</button>{!canEditCatalog ? <p className="mt-2 text-xs text-slate-500">You need catalog and publish permission to change plan features.</p> : null}</div></> : <Empty text="No published plan version is available." />}</div></section> : null}
         {!loading && view === "promos" ? <PromoCodeManager promos={promos} plans={activePlans} draft={promoDraft} setDraft={setPromoDraft} canManage={canManagePromos} busy={busy} onCreate={createPromo} onToggle={togglePromo} /> : null}
+        {!loading && view === "history" && historyTotal > 50 ? <nav className="mt-4 flex items-center justify-between gap-3 text-sm" aria-label="Subscription history pages">
+          <span>Page {historyPage} of {Math.ceil(historyTotal / 50)}</span>
+          <div className="flex gap-2">
+            <button type="button" disabled={historyPage <= 1} onClick={() => setHistoryPage((page) => page - 1)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-500 disabled:opacity-50">Previous</button>
+            <button type="button" disabled={historyPage * 50 >= historyTotal} onClick={() => setHistoryPage((page) => page + 1)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-500 disabled:opacity-50">Next</button>
+          </div>
+        </nav> : null}
       </div>
     </main>
   );

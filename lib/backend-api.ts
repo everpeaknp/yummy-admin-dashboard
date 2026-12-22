@@ -368,6 +368,90 @@ export function importRestaurantMenu(restaurantId: number, payload: MenuImportPa
   return backendRequest<BaseResponse<MenuImportResult>>(`/admin/platform/restaurants/${restaurantId}/menu-import`, { ...options, method: "POST", body: { payload, confirm } });
 }
 
+export type PlatformMenuItem = {
+  id: number;
+  restaurant_id: number;
+  item_category_id: number | null;
+  name: string;
+  price: number;
+  description: string | null;
+  image: string | null;
+  fiscal_code: string | null;
+  tax_category: string | null;
+  unit: string | null;
+};
+
+export type PlatformMenuCategory = { id: number; name: string; restaurant_id: number };
+export type PlatformMenuItemPayload = {
+  name: string;
+  price: number;
+  item_category_id: number;
+  description?: string | null;
+  image?: string | null;
+  fiscal_code?: string | null;
+  tax_category?: string | null;
+  unit?: string | null;
+  is_price_tax_inclusive?: boolean;
+};
+
+const platformMenuPath = (restaurantId: number) => `/admin/platform/restaurants/${restaurantId}/menu`;
+
+export function getPlatformRestaurantMenu(restaurantId: number, options: BackendClientOptions = {}) {
+  return backendFetch<BaseResponse<PlatformMenuItem[]>>(platformMenuPath(restaurantId), options);
+}
+
+export function getPlatformRestaurantMenuCategories(restaurantId: number, options: BackendClientOptions = {}) {
+  return backendFetch<BaseResponse<PlatformMenuCategory[]>>(`${platformMenuPath(restaurantId)}-categories`, options);
+}
+
+export function createPlatformRestaurantMenuItem(restaurantId: number, payload: PlatformMenuItemPayload, options: BackendClientOptions = {}) {
+  return backendRequest<BaseResponse<PlatformMenuItem>>(platformMenuPath(restaurantId), { ...options, method: "POST", body: payload });
+}
+
+export function updatePlatformRestaurantMenuItem(restaurantId: number, itemId: number, payload: PlatformMenuItemPayload, options: BackendClientOptions = {}) {
+  return backendRequest<BaseResponse<PlatformMenuItem>>(`${platformMenuPath(restaurantId)}/${itemId}`, { ...options, method: "PUT", body: payload });
+}
+
+export function deletePlatformRestaurantMenuItem(restaurantId: number, itemId: number, options: BackendClientOptions = {}) {
+  return backendRequest<BaseResponse<null>>(`${platformMenuPath(restaurantId)}/${itemId}`, { ...options, method: "DELETE" });
+}
+
+export function bulkDeletePlatformRestaurantMenuItems(
+  restaurantId: number,
+  payload: { delete_all: boolean; item_ids?: number[]; expected_count: number },
+  options: BackendClientOptions = {},
+) {
+  return backendRequest<BaseResponse<{ deleted_count: number }>>(
+    `${platformMenuPath(restaurantId)}/bulk-delete`,
+    { ...options, method: "POST", body: payload },
+  );
+}
+
+export type OrderArchiveRange = { date_from: string; date_to: string };
+export type OrderArchivePreviewItem = {
+  id: number;
+  restaurant_order_id: number | null;
+  invoice_number: string | null;
+  created_at: string;
+  status: string;
+  channel: string;
+  grand_total: number;
+};
+export type OrderArchivePreview = {
+  eligible_count: number;
+  page: number;
+  page_size: number;
+  orders: OrderArchivePreviewItem[];
+};
+
+export function previewPlatformOrderArchive(restaurantId: number, range: OrderArchiveRange & { page?: number }, options: BackendClientOptions = {}) {
+  return backendRequest<BaseResponse<OrderArchivePreview>>(`/admin/platform/restaurants/${restaurantId}/orders/archive-preview`, { ...options, method: "POST", body: range });
+}
+
+export function archivePlatformOrders(restaurantId: number, range: OrderArchiveRange & { expected_count: number; reason: string; select_all: boolean; order_ids?: number[]; exclude_ids?: number[] }, options: BackendClientOptions = {}) {
+  return backendRequest<BaseResponse<{ archived_count: number }>>(`/admin/platform/restaurants/${restaurantId}/orders/archive`, { ...options, method: "POST", body: range });
+}
+
 export type DashboardPromoBanner = {
   id: number;
   image_url: string;
@@ -1880,13 +1964,18 @@ export async function publishBillingAddonVersion(
 }
 
 export async function getBillingSubscriptions(
-  params: { restaurantId?: number; status?: string; search?: string } = {},
+  params: { restaurantId?: number; status?: string; search?: string; includeUsage?: boolean; includeEntitlements?: boolean; currentOnly?: boolean; limit?: number; offset?: number } = {},
   options: BackendClientOptions = {},
 ): Promise<BaseResponse<BillingSubscription[] | BillingSubscriptionList>> {
   const search = new URLSearchParams();
   if (typeof params.restaurantId === "number") search.set("restaurant_id", String(params.restaurantId));
   if (params.status) search.set("status", params.status);
   if (params.search) search.set("search", params.search);
+  if (params.includeUsage === false) search.set("include_usage", "false");
+  if (params.includeEntitlements === false) search.set("include_entitlements", "false");
+  if (params.currentOnly) search.set("current_only", "true");
+  if (typeof params.limit === "number") search.set("limit", String(params.limit));
+  if (typeof params.offset === "number") search.set("offset", String(params.offset));
   const suffix = search.toString() ? `?${search.toString()}` : "";
   return backendFetch<BaseResponse<BillingSubscription[] | BillingSubscriptionList>>(
     `${PLATFORM_BILLING_PATH}/subscriptions${suffix}`,
